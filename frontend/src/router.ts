@@ -44,6 +44,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: 'Apply' },
   },
   {
+    path: '/cluster-assign',
+    name: 'cluster-assign',
+    component: () => import('./views/ClusterAssignView.vue'),
+    meta: { title: 'Назначение кластера' },
+  },
+  {
     path: '/utilities',
     name: 'utilities',
     component: () => import('./views/UtilitiesView.vue'),
