@@ -118,7 +118,14 @@ def queue_cluster_assignment(conn: Connection, space: str, run_id: int, cluster_
     target, cluster, plan = _plan(conn, space, run_id, cluster_id, person_id)
     blocked = [item for item in plan if item["action"] in ("blocked", "queued_conflict")]
     if blocked:
-        raise ValueError(f"{len(blocked)} face(s) have no photo dimensions; resolve these before queuing")
+        no_geometry = sum(1 for item in blocked if item["action"] == "blocked")
+        conflicts = len(blocked) - no_geometry
+        reasons = []
+        if no_geometry:
+            reasons.append(f"{no_geometry} face(s) have no photo dimensions")
+        if conflicts:
+            reasons.append(f"{conflicts} face(s) have approved assignments to another person")
+        raise ValueError("; ".join(reasons) + "; resolve these before queuing")
 
     now = store.now()
     created = {"assign": 0, "reassign": 0}
