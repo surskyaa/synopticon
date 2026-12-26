@@ -94,14 +94,14 @@ onMounted(load)
         <div><strong>{{ preview.counts.assign }}</strong><span>Добавить</span></div>
         <div><strong>{{ preview.counts.reassign }}</strong><span>Переназначить</span></div>
         <div><strong>{{ preview.counts.already_target + preview.counts.already_queued }}</strong><span>Уже у цели / в очереди</span></div>
-        <div><strong>{{ preview.counts.blocked }}</strong><span>Без геометрии</span></div>
+        <div><strong>{{ preview.counts.blocked + preview.counts.queued_conflict + preview.counts.duplicate_target_on_photo }}</strong><span>Заблокировано</span></div>
       </div>
       <p v-if="preview.counts.blocked" class="error">Есть лица без размеров фотографии. Для безопасности весь кластер заблокирован — сначала исправьте данные.</p>
       <p v-if="preview.counts.queued_conflict" class="error">{{ preview.counts.queued_conflict }} лиц уже имеют утверждённые задания для другого человека. Сначала разберите эти решения в Review.</p>
       <p v-if="preview.counts.duplicate_target_on_photo" class="error">{{ preview.counts.duplicate_target_on_photo }} лиц заблокировано: выбранный человек уже присутствует на другой области того же фото.</p>
       <p v-if="preview.counts.already_queued" class="muted">{{ preview.counts.already_queued }} лиц уже стоят в очереди этому человеку и не будут добавлены повторно.</p>
       <p class="muted">Ни одно фото не изменяется на этом этапе. После постановки в очередь используйте страницу Apply; переназначения потребуют включённого разрешения на reassign.</p>
-      <button class="btn btn-primary" type="button" :disabled="busy || preview.counts.blocked || preview.counts.queued_conflict || preview.counts.assign + preview.counts.reassign === 0" @click="queue">{{ busy ? "Добавление…" : "Подтвердить и поставить в очередь" }}</button>
+      <button class="btn btn-primary" type="button" :disabled="busy || preview.counts.blocked || preview.counts.queued_conflict || preview.counts.duplicate_target_on_photo || preview.counts.assign + preview.counts.reassign === 0" @click="queue">{{ busy ? "Добавление…" : "Подтвердить и поставить в очередь" }}</button>
       <p v-if="result" class="muted">Очередь обновлена. Проверьте задания на странице Apply.</p>
       <details v-if="preview.items.length"><summary>Первые {{ preview.items.length }} лиц</summary><ul><li v-for="item in preview.items" :key="item.face_id">Лицо #{{ item.face_id }} · фото #{{ item.photo_id }} · {{ item.filename }} · {{ item.action }}</li></ul></details>
     </section>
