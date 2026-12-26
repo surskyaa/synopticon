@@ -2006,6 +2006,10 @@ def create_app(
     # After QuickMerger: Inspect's image proxy reuses the NAS session it owns.
     register_inspect_routes(app, settings, conn, app.state.nas_session)
 
+    from .cluster_assign_routes import register_cluster_assign_routes
+
+    register_cluster_assign_routes(app, conn)
+
     from .schedule_routes import register_schedule_routes
 
     register_schedule_routes(app, settings, conn, jm, scheduler)
