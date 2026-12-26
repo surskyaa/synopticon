@@ -126,7 +126,8 @@ def queue_cluster_assignment(conn: Connection, space: str, run_id: int, cluster_
     blocked = [item for item in plan if item["action"] in ("blocked", "queued_conflict", "duplicate_target_on_photo")]
     if blocked:
         no_geometry = sum(1 for item in blocked if item["action"] == "blocked")
-        conflicts = sum(1 for item in blocked if item["action"] == "queued_conflict")\n        duplicate_photo = sum(1 for item in blocked if item["action"] == "duplicate_target_on_photo")
+        conflicts = sum(1 for item in blocked if item["action"] == "queued_conflict")
+        duplicate_photo = sum(1 for item in blocked if item["action"] == "duplicate_target_on_photo")
         reasons = []
         if no_geometry:
             reasons.append(f"{no_geometry} face(s) have no photo dimensions")
