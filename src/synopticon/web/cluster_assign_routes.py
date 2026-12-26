@@ -51,3 +51,31 @@ def register_cluster_assign_routes(app, conn: Callable[[], Connection]) -> None:
         if body.get("confirm") is not True:
             return JSONResponse({"error": "Explicit confirmation required", "requirement": "confirm"}, status_code=428)
         return await _run(body, queue_cluster_assignment)
+    @app.get("/api/cluster-assign/options")
+    def api_cluster_assign_options(space: str = "shared"):
+        if space not in ("personal", "shared"):
+            return JSONResponse({"error": "space must be personal or shared"}, status_code=422)
+        c = conn()
+        try:
+            run = c.execute("SELECT MAX(run_id) AS run_id FROM clusters").fetchone()
+            run_id = int(run["run_id"]) if run and run["run_id"] is not None else None
+            clusters = []
+            if run_id is not None:
+                clusters = [
+                    dict(row) for row in c.execute(
+                        "SELECT cluster_id, size, mapped_person_id, map_space, "
+                        "vote_fraction, labeled_count, cohesion FROM clusters "
+                        "WHERE run_id = ? ORDER BY size DESC",
+                        (run_id,),
+                    ).fetchall()
+                ]
+            people = [
+                dict(row) for row in c.execute(
+                    "SELECT id, name, item_count FROM persons "
+                    "WHERE space = ? AND deleted = 0 ORDER BY name, item_count DESC",
+                    (space,),
+                ).fetchall()
+            ]
+            return {"space": space, "run_id": run_id, "clusters": clusters, "persons": people}
+        finally:
+            c.close()
