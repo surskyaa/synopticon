@@ -9,6 +9,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import JobPanel from '../components/JobPanel.vue'
 import UnhidePerson from '../components/UnhidePerson.vue'
 import QuickMerger from '../components/QuickMerger.vue'
+import ClusterAssign from '../components/ClusterAssign.vue'
 import { ApiError, getJSON, downloadFile } from '../api/client'
 import type { Stats } from '../api/types'
 import { toast } from '../stores/toasts'
@@ -162,6 +163,7 @@ async function dedupeApply(): Promise<void> {
     <JobPanel ref="panel" />
 
     <QuickMerger />
+    <ClusterAssign />
 
     <section class="card util-card">
       <h3>Назначение кластера человеку</h3>
