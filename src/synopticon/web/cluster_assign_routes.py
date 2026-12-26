@@ -64,9 +64,12 @@ def register_cluster_assign_routes(app, conn: Callable[[], Connection]) -> None:
                 clusters = [
                     dict(row) for row in c.execute(
                         "SELECT cluster_id, size, mapped_person_id, map_space, "
-                        "vote_fraction, labeled_count, cohesion FROM clusters "
-                        "WHERE run_id = ? ORDER BY size DESC",
-                        (run_id,),
+                        "vote_fraction, labeled_count, cohesion FROM clusters c "
+                        "WHERE run_id = ? AND EXISTS ("
+                        "SELECT 1 FROM cluster_members cm JOIN faces f ON f.face_id = cm.face_id "
+                        "WHERE cm.run_id = c.run_id AND cm.cluster_id = c.cluster_id AND f.space = ?"
+                        ") ORDER BY size DESC",
+                        (run_id, space),
                     ).fetchall()
                 ]
             people = [
