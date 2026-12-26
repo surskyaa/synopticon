@@ -57,7 +57,11 @@ def register_cluster_assign_routes(app, conn: Callable[[], Connection]) -> None:
             return JSONResponse({"error": "space must be personal or shared"}, status_code=422)
         c = conn()
         try:
-            run = c.execute("SELECT MAX(run_id) AS run_id FROM clusters").fetchone()
+            run = c.execute(
+                "SELECT MAX(cm.run_id) AS run_id FROM cluster_members cm "
+                "JOIN faces f ON f.face_id = cm.face_id WHERE f.space = ?",
+                (space,),
+            ).fetchone()
             run_id = int(run["run_id"]) if run and run["run_id"] is not None else None
             clusters = []
             if run_id is not None:
