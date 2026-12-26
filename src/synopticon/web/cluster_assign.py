@@ -1,0 +1,141 @@
+"""Cluster-to-person assignment: preview and queue a whole cluster safely.
+
+This feature deliberately queues normal assign/reassign review rows;
+the existing Apply controls remain the only path that writes to Synology.
+"""
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from ..db import Connection, store
+from ..review import queries
+
+
+def _cluster_rows(conn: Connection, space: str, run_id: int, cluster_id: int):
+    cluster = conn.execute(
+        "SELECT run_id, cluster_id, size, mapped_person_id, map_space, "
+        "vote_fraction, labeled_count, cohesion FROM clusters "
+        "WHERE run_id = ? AND cluster_id = ?",
+        (run_id, cluster_id),
+    ).fetchone()
+    if cluster is None:
+        return None, []
+    rows = conn.execute(
+        "SELECT f.face_id, f.photo_id, f.x, f.y, f.w, f.h, "
+        "p.width, p.height, p.filename, p.time "
+        "FROM cluster_members cm "
+        "JOIN faces f ON f.face_id = cm.face_id "
+        "JOIN photos p ON p.space = f.space AND p.id = f.photo_id "
+        "WHERE cm.run_id = ? AND cm.cluster_id = ? AND f.space = ? "
+        "AND p.deleted = 0 ORDER BY f.photo_id, f.face_id",
+        (run_id, cluster_id, space),
+    ).fetchall()
+    return cluster, rows
+
+
+def _plan(conn: Connection, space: str, run_id: int, cluster_id: int, person_id: int):
+    target = conn.execute(
+        "SELECT id, name, deleted FROM persons WHERE space = ? AND id = ?",
+        (space, person_id),
+    ).fetchone()
+    if target is None or target["deleted"]:
+        raise LookupError(f"person {person_id} is not present in the {space} space")
+    cluster, rows = _cluster_rows(conn, space, run_id, cluster_id)
+    if cluster is None:
+        raise LookupError(f"cluster {cluster_id} in run {run_id} was not found")
+    if not rows:
+        raise ValueError("cluster has no live faces in the selected space")
+
+    by_photo = {}
+    for photo_id in sorted({int(r["photo_id"]) for r in rows}):
+        by_photo[photo_id] = queries.photo_syno_match(conn, space, photo_id)
+
+    plan = []
+    for row in rows:
+        fid, photo_id = int(row["face_id"]), int(row["photo_id"])
+        width, height = row["width"], row["height"]
+        if not width or not height:
+            action, match, bbox = "blocked", None, None
+        else:
+            match = by_photo[photo_id].get(fid)
+            bbox = [
+                float(row["x"]) / float(width),
+                float(row["y"]) / float(height),
+                (float(row["x"]) + float(row["w"])) / float(width),
+                (float(row["y"]) + float(row["h"])) / float(height),
+            ]
+            if match is not None and match["person_id"] == person_id:
+                action = "already_target"
+            elif match is not None and match["person_id"] is not None:
+                action = "reassign"
+            else:
+                action = "assign"
+        plan.append({
+            "face_id": fid, "photo_id": photo_id, "filename": row["filename"],
+            "time": row["time"], "action": action, "bbox_normalized": bbox,
+            "match": match,
+        })
+    return target, cluster, plan
+
+
+def preview_cluster_assignment(conn: Connection, space: str, run_id: int, cluster_id: int, person_id: int) -> dict[str, Any]:
+    target, cluster, plan = _plan(conn, space, run_id, cluster_id, person_id)
+    counts = {key: sum(1 for item in plan if item["action"] == key)
+              for key in ("assign", "reassign", "already_target", "blocked")}
+    return {
+        "space": space, "run_id": run_id, "cluster_id": cluster_id,
+        "cluster_size": int(cluster["size"]), "person_id": int(target["id"]),
+        "person_name": target["name"] or "", "counts": counts,
+        "total_live_faces": len(plan),
+        "items": [{k: v for k, v in item.items() if k not in ("bbox_normalized", "match")} for item in plan[:100]],
+    }
+
+
+def queue_cluster_assignment(conn: Connection, space: str, run_id: int, cluster_id: int, person_id: int) -> dict[str, Any]:
+    """Atomically queue every safe face; never duplicate an already-target face."""
+    target, cluster, plan = _plan(conn, space, run_id, cluster_id, person_id)
+    blocked = [item for item in plan if item["action"] == "blocked"]
+    if blocked:
+        raise ValueError(f"{len(blocked)} face(s) have no photo dimensions; resolve these before queuing")
+
+    now = store.now()
+    created = {"assign": 0, "reassign": 0}
+    skipped = 0
+    for item in plan:
+        action = item["action"]
+        if action == "already_target":
+            skipped += 1
+            continue
+        payload = {
+            "face_id": item["face_id"], "photo_id": item["photo_id"],
+            "space": space, "person_id": person_id,
+            "person_name": target["name"] or None,
+            "bbox_normalized": item["bbox_normalized"],
+            "confidence": None, "manual_target": True,
+            "source": "cluster-assign", "run_id": run_id, "cluster_id": cluster_id,
+        }
+        kind = "assign"
+        match = item["match"]
+        if action == "reassign":
+            kind = "reassign"
+            payload.update({
+                "syno_face_id": match["syno_face_id"],
+                "from_person_id": match["person_id"],
+                "from_person_name": match["name"],
+            })
+        conn.execute(
+            "INSERT INTO review_queue (run_id, kind, payload_json, confidence, "
+            "status, decided_at, decided_by, created_at) VALUES (?,?,?,?,?,?,?,?)",
+            (run_id, kind, json.dumps(payload), None, "approved", now, "cluster-assign", now),
+        )
+        created[kind] += 1
+        queries._supersede_face_rows(conn, item["face_id"], -1)
+
+    conn.commit()
+    return {
+        "ok": True, "space": space, "run_id": run_id, "cluster_id": cluster_id,
+        "person_id": person_id, "person_name": target["name"] or "",
+        "created": created, "already_target": skipped,
+        "queued": created["assign"] + created["reassign"],
+    }
