@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .. import audit
 from ..db import Connection, store
 from ..review import queries
 
@@ -152,7 +153,16 @@ def queue_cluster_assignment(conn: Connection, space: str, run_id: int, cluster_
         created[kind] += 1
         queries._supersede_face_rows(conn, item["face_id"], int(cur.lastrowid))
 
-    conn.commit()
+    audit.record(
+        conn,
+        action="cluster-assign.queue",
+        params={
+            "space": space, "run_id": run_id, "cluster_id": cluster_id,
+            "person_id": person_id, "created": created, "already_target": skipped,
+        },
+        response={"queued": created["assign"] + created["reassign"]},
+        success=True,
+    )
     return {
         "ok": True, "space": space, "run_id": run_id, "cluster_id": cluster_id,
         "person_id": person_id, "person_name": target["name"] or "",
