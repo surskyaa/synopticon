@@ -86,8 +86,15 @@ def _plan(conn: Connection, space: str, run_id: int, cluster_id: int, person_id:
                 (float(row["x"]) + float(row["w"])) / float(width),
                 (float(row["y"]) + float(row["h"])) / float(height),
             ]
+            target_on_other_face = any(
+                sf.get("person_id") == person_id and other_fid != fid
+                for other_fid, sf in by_photo[photo_id].items()
+            )
             if match is not None and match["person_id"] == person_id:
                 action = "already_target"
+            elif target_on_other_face:
+                # Synology cannot safely hold the same person twice on one photo.
+                action = "duplicate_target_on_photo"
             elif match is not None and match["person_id"] is not None:
                 action = "reassign"
             else:
@@ -103,7 +110,7 @@ def _plan(conn: Connection, space: str, run_id: int, cluster_id: int, person_id:
 def preview_cluster_assignment(conn: Connection, space: str, run_id: int, cluster_id: int, person_id: int) -> dict[str, Any]:
     target, cluster, plan = _plan(conn, space, run_id, cluster_id, person_id)
     counts = {key: sum(1 for item in plan if item["action"] == key)
-              for key in ("assign", "reassign", "already_target", "already_queued", "queued_conflict", "blocked")}
+              for key in ("assign", "reassign", "already_target", "already_queued", "queued_conflict", "duplicate_target_on_photo", "blocked")}
     return {
         "space": space, "run_id": run_id, "cluster_id": cluster_id,
         "cluster_size": int(cluster["size"]), "person_id": int(target["id"]),
@@ -116,10 +123,10 @@ def preview_cluster_assignment(conn: Connection, space: str, run_id: int, cluste
 def queue_cluster_assignment(conn: Connection, space: str, run_id: int, cluster_id: int, person_id: int) -> dict[str, Any]:
     """Atomically queue every safe face; never duplicate an already-target face."""
     target, cluster, plan = _plan(conn, space, run_id, cluster_id, person_id)
-    blocked = [item for item in plan if item["action"] in ("blocked", "queued_conflict")]
+    blocked = [item for item in plan if item["action"] in ("blocked", "queued_conflict", "duplicate_target_on_photo")]
     if blocked:
         no_geometry = sum(1 for item in blocked if item["action"] == "blocked")
-        conflicts = len(blocked) - no_geometry
+        conflicts = sum(1 for item in blocked if item["action"] == "queued_conflict")\n        duplicate_photo = sum(1 for item in blocked if item["action"] == "duplicate_target_on_photo")
         reasons = []
         if no_geometry:
             reasons.append(f"{no_geometry} face(s) have no photo dimensions")
