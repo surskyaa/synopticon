@@ -77,3 +77,31 @@ def test_missing_photo_dimensions_block_whole_cluster(tmp_path):
         assert conn.execute("SELECT COUNT(*) FROM review_queue").fetchone()[0] == 0
     finally:
         conn.close()
+
+
+def test_target_already_on_another_face_of_photo_blocks_add(tmp_path):
+    conn = _db(tmp_path / "test.db")
+    now = store.now()
+    try:
+        conn.execute(
+            "INSERT INTO faces (face_id, space, photo_id, detector, x, y, w, h, pipeline_version, created_at) "
+            "VALUES (101, 'shared', 10, 'merged', 50, 10, 20, 20, 'test', ?)",
+            (now,),
+        )
+        conn.execute(
+            "INSERT INTO syno_faces (space, syno_face_id, photo_id, person_id, name, x1, y1, x2, y2, synced_at) "
+            "VALUES ('shared', 901, 10, 7, 'Настя', 0.5, 0.1, 0.7, 0.3, ?)",
+            (now,),
+        )
+        conn.commit()
+        preview = preview_cluster_assignment(conn, "shared", 1, 1716, 7)
+        assert preview["counts"]["duplicate_target_on_photo"] == 1
+        try:
+            queue_cluster_assignment(conn, "shared", 1, 1716, 7)
+        except ValueError as exc:
+            assert "same photo" in str(exc)
+        else:
+            raise AssertionError("queue should block a duplicate person on the same photo")
+        assert conn.execute("SELECT COUNT(*) FROM review_queue").fetchone()[0] == 0
+    finally:
+        conn.close()
