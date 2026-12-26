@@ -63,8 +63,15 @@ def _plan(conn: Connection, space: str, run_id: int, cluster_id: int, person_id:
             continue
 
     by_photo = {}
+    target_syno_faces = {}
     for photo_id in sorted({int(r["photo_id"]) for r in rows}):
         by_photo[photo_id] = queries.photo_syno_match(conn, space, photo_id)
+        target_syno_faces[photo_id] = {
+            int(sf["syno_face_id"]) for sf in conn.execute(
+                "SELECT syno_face_id FROM syno_faces WHERE space = ? AND photo_id = ? AND person_id = ?",
+                (space, photo_id, person_id),
+            ).fetchall()
+        }
 
     plan = []
     for row in rows:
@@ -86,9 +93,9 @@ def _plan(conn: Connection, space: str, run_id: int, cluster_id: int, person_id:
                 (float(row["x"]) + float(row["w"])) / float(width),
                 (float(row["y"]) + float(row["h"])) / float(height),
             ]
+            matched_syno_id = match.get("syno_face_id") if match is not None else None
             target_on_other_face = any(
-                sf.get("person_id") == person_id and other_fid != fid
-                for other_fid, sf in by_photo[photo_id].items()
+                syno_id != matched_syno_id for syno_id in target_syno_faces[photo_id]
             )
             if match is not None and match["person_id"] == person_id:
                 action = "already_target"
