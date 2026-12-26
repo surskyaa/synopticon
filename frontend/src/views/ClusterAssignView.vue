@@ -42,7 +42,7 @@ async function makePreview(): Promise<void> {
 }
 
 async function queue(): Promise<void> {
-  if (!preview.value || preview.value.counts.blocked) return
+  if (!preview.value || preview.value.counts.blocked || preview.value.counts.queued_conflict) return
   const p = preview.value
   const ok = await confirm({ title: "Поставить весь кластер в очередь?", message: `Кластер ${p.cluster_id} → ${p.person_name} (#${p.person_id}). Будет создано заданий: назначить ${p.counts.assign}, переназначить ${p.counts.reassign}. Уже относящиеся к человеку лица будут пропущены (${p.counts.already_target}). Это пока не изменяет NAS: запись выполняется позже на странице Apply.`, okLabel: "Поставить в очередь" })
   if (!ok) return
@@ -93,7 +93,7 @@ onMounted(load)
       <div class="ca-counts">
         <div><strong>{{ preview.counts.assign }}</strong><span>Добавить</span></div>
         <div><strong>{{ preview.counts.reassign }}</strong><span>Переназначить</span></div>
-        <div><strong>{{ preview.counts.already_target }}</strong><span>Уже у цели</span></div>
+        <div><strong>{{ preview.counts.already_target + preview.counts.already_queued }}</strong><span>Уже у цели / в очереди</span></div>
         <div><strong>{{ preview.counts.blocked }}</strong><span>Без геометрии</span></div>
       </div>
       <p v-if="preview.counts.blocked" class="error">Есть лица без размеров фотографии. Для безопасности весь кластер заблокирован — сначала исправьте данные.</p>
