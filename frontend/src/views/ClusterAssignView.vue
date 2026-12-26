@@ -7,7 +7,7 @@ import { confirm } from '../composables/useConfirm'
 type Cluster = { cluster_id: number; size: number; mapped_person_id: number | null; map_space: string | null; vote_fraction: number | null; labeled_count: number | null; cohesion: number | null }
 type Person = { id: number; name: string | null; item_count: number | null }
 type Options = { space: string; run_id: number | null; clusters: Cluster[]; persons: Person[] }
-type Preview = { space: string; run_id: number; cluster_id: number; cluster_size: number; person_id: number; person_name: string; total_live_faces: number; counts: { assign: number; reassign: number; already_target: number; already_queued: number; queued_conflict: number; blocked: number }; items: Array<{ face_id: number; photo_id: number; filename: string; time: number | null; action: string }> }
+type Preview = { space: string; run_id: number; cluster_id: number; cluster_size: number; person_id: number; person_name: string; total_live_faces: number; counts: { assign: number; reassign: number; already_target: number; already_queued: number; queued_conflict: number; duplicate_target_on_photo: number; blocked: number }; items: Array<{ face_id: number; photo_id: number; filename: string; time: number | null; action: string }> }
 
 const space = ref("shared")
 const options = ref<Options | null>(null)
@@ -42,7 +42,7 @@ async function makePreview(): Promise<void> {
 }
 
 async function queue(): Promise<void> {
-  if (!preview.value || preview.value.counts.blocked || preview.value.counts.queued_conflict) return
+  if (!preview.value || preview.value.counts.blocked || preview.value.counts.queued_conflict || preview.value.counts.duplicate_target_on_photo) return
   const p = preview.value
   const ok = await confirm({ title: "Поставить весь кластер в очередь?", message: `Кластер ${p.cluster_id} → ${p.person_name} (#${p.person_id}). Будет создано заданий: назначить ${p.counts.assign}, переназначить ${p.counts.reassign}. Уже относящиеся к человеку лица будут пропущены (${p.counts.already_target}). Это пока не изменяет NAS: запись выполняется позже на странице Apply.`, okLabel: "Поставить в очередь" })
   if (!ok) return
@@ -98,6 +98,7 @@ onMounted(load)
       </div>
       <p v-if="preview.counts.blocked" class="error">Есть лица без размеров фотографии. Для безопасности весь кластер заблокирован — сначала исправьте данные.</p>
       <p v-if="preview.counts.queued_conflict" class="error">{{ preview.counts.queued_conflict }} лиц уже имеют утверждённые задания для другого человека. Сначала разберите эти решения в Review.</p>
+      <p v-if="preview.counts.duplicate_target_on_photo" class="error">{{ preview.counts.duplicate_target_on_photo }} лиц заблокировано: выбранный человек уже присутствует на другой области того же фото.</p>
       <p v-if="preview.counts.already_queued" class="muted">{{ preview.counts.already_queued }} лиц уже стоят в очереди этому человеку и не будут добавлены повторно.</p>
       <p class="muted">Ни одно фото не изменяется на этом этапе. После постановки в очередь используйте страницу Apply; переназначения потребуют включённого разрешения на reassign.</p>
       <button class="btn btn-primary" type="button" :disabled="busy || preview.counts.blocked || preview.counts.queued_conflict || preview.counts.assign + preview.counts.reassign === 0" @click="queue">{{ busy ? "Добавление…" : "Подтвердить и поставить в очередь" }}</button>
