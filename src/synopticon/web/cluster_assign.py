@@ -47,6 +47,20 @@ def _plan(conn: Connection, space: str, run_id: int, cluster_id: int, person_id:
     if not rows:
         raise ValueError("cluster has no live faces in the selected space")
 
+    # Approved single-face decisions are human choices; do not silently overwrite
+    # a conflicting one or create a duplicate if the user repeats the action.
+    approved = {}
+    for queued in conn.execute(
+        "SELECT kind, payload_json FROM review_queue "
+        "WHERE status = 'approved' AND kind IN ('assign','low_confidence','reassign')"
+    ):
+        try:
+            payload = json.loads(queued["payload_json"])
+            fid = int(payload["face_id"])
+            approved[fid] = payload
+        except (TypeError, ValueError, KeyError):
+            continue
+
     by_photo = {}
     for photo_id in sorted({int(r["photo_id"]) for r in rows}):
         by_photo[photo_id] = queries.photo_syno_match(conn, space, photo_id)
@@ -55,7 +69,13 @@ def _plan(conn: Connection, space: str, run_id: int, cluster_id: int, person_id:
     for row in rows:
         fid, photo_id = int(row["face_id"]), int(row["photo_id"])
         width, height = row["width"], row["height"]
-        if not width or not height:
+        queued = approved.get(fid)
+        if queued is not None:
+            action = "already_queued" if (
+                queued.get("space") == space and queued.get("person_id") == person_id
+            ) else "queued_conflict"
+            match, bbox = None, None
+        elif not width or not height:
             action, match, bbox = "blocked", None, None
         else:
             match = by_photo[photo_id].get(fid)
@@ -82,7 +102,7 @@ def _plan(conn: Connection, space: str, run_id: int, cluster_id: int, person_id:
 def preview_cluster_assignment(conn: Connection, space: str, run_id: int, cluster_id: int, person_id: int) -> dict[str, Any]:
     target, cluster, plan = _plan(conn, space, run_id, cluster_id, person_id)
     counts = {key: sum(1 for item in plan if item["action"] == key)
-              for key in ("assign", "reassign", "already_target", "blocked")}
+              for key in ("assign", "reassign", "already_target", "already_queued", "queued_conflict", "blocked")}
     return {
         "space": space, "run_id": run_id, "cluster_id": cluster_id,
         "cluster_size": int(cluster["size"]), "person_id": int(target["id"]),
@@ -95,7 +115,7 @@ def preview_cluster_assignment(conn: Connection, space: str, run_id: int, cluste
 def queue_cluster_assignment(conn: Connection, space: str, run_id: int, cluster_id: int, person_id: int) -> dict[str, Any]:
     """Atomically queue every safe face; never duplicate an already-target face."""
     target, cluster, plan = _plan(conn, space, run_id, cluster_id, person_id)
-    blocked = [item for item in plan if item["action"] == "blocked"]
+    blocked = [item for item in plan if item["action"] in ("blocked", "queued_conflict")]
     if blocked:
         raise ValueError(f"{len(blocked)} face(s) have no photo dimensions; resolve these before queuing")
 
@@ -104,7 +124,7 @@ def queue_cluster_assignment(conn: Connection, space: str, run_id: int, cluster_
     skipped = 0
     for item in plan:
         action = item["action"]
-        if action == "already_target":
+        if action in ("already_target", "already_queued"):
             skipped += 1
             continue
         payload = {
@@ -124,13 +144,13 @@ def queue_cluster_assignment(conn: Connection, space: str, run_id: int, cluster_
                 "from_person_id": match["person_id"],
                 "from_person_name": match["name"],
             })
-        conn.execute(
+        cur = conn.execute(
             "INSERT INTO review_queue (run_id, kind, payload_json, confidence, "
             "status, decided_at, decided_by, created_at) VALUES (?,?,?,?,?,?,?,?)",
             (run_id, kind, json.dumps(payload), None, "approved", now, "cluster-assign", now),
         )
         created[kind] += 1
-        queries._supersede_face_rows(conn, item["face_id"], -1)
+        queries._supersede_face_rows(conn, item["face_id"], int(cur.lastrowid))
 
     conn.commit()
     return {
