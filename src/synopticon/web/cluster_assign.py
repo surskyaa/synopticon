@@ -176,3 +176,131 @@ def queue_cluster_assignment(conn: Connection, space: str, run_id: int, cluster_
         "created": created, "already_target": skipped,
         "queued": created["assign"] + created["reassign"],
     }
+
+
+def register_cluster_assign_routes(app, conn_factory, settings) -> None:
+    """Attach the preview and explicitly confirmed queue endpoints."""
+    from fastapi import Request
+    from fastapi.responses import JSONResponse
+    from starlette.concurrency import run_in_threadpool
+
+    spaces = list(settings.nas.spaces)
+
+    def valid_space(raw):
+        space = (raw or "").strip()
+        if space not in spaces or space not in ("personal", "shared"):
+            raise ValueError("space must be a configured NAS space")
+        return space
+
+    @app.get("/api/cluster-assign/clusters")
+    def api_cluster_assign_clusters(space: str = "shared", run_id: int | None = None):
+        try:
+            resolved = valid_space(space)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+        c = conn_factory()
+        try:
+            if run_id is None:
+                row = c.execute(
+                    "SELECT MAX(cm.run_id) AS run_id FROM cluster_members cm "
+                    "JOIN faces f ON f.face_id = cm.face_id WHERE f.space = ?",
+                    (resolved,),
+                ).fetchone()
+                run_id_value = int(row["run_id"]) if row and row["run_id"] is not None else None
+            else:
+                run_id_value = run_id
+            if run_id_value is None:
+                return {"space": resolved, "run_id": None, "clusters": []}
+            rows = c.execute(
+                "SELECT c.cluster_id, c.size, c.mapped_person_id, c.map_space, "
+                "c.vote_fraction, c.labeled_count, c.cohesion, COUNT(cm.face_id) AS members "
+                "FROM clusters c JOIN cluster_members cm "
+                "ON cm.run_id = c.run_id AND cm.cluster_id = c.cluster_id "
+                "JOIN faces f ON f.face_id = cm.face_id "
+                "WHERE c.run_id = ? AND f.space = ? "
+                "GROUP BY c.run_id, c.cluster_id ORDER BY c.size DESC",
+                (run_id_value, resolved),
+            ).fetchall()
+            return {
+                "space": resolved, "run_id": run_id_value,
+                "clusters": [dict(row) for row in rows],
+            }
+        finally:
+            c.close()
+
+    @app.get("/api/cluster-assign/persons")
+    def api_cluster_assign_persons(space: str = "shared"):
+        try:
+            resolved = valid_space(space)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+        c = conn_factory()
+        try:
+            rows = c.execute(
+                "SELECT id, name, item_count FROM persons "
+                "WHERE space = ? AND deleted = 0 ORDER BY CASE WHEN name IS NULL OR name = '' "
+                "THEN 1 ELSE 0 END, name, id",
+                (resolved,),
+            ).fetchall()
+            return {"space": resolved, "persons": [dict(row) for row in rows]}
+        finally:
+            c.close()
+
+    async def read_request(request: Request):
+        body = await request.json()
+        try:
+            resolved = valid_space(body.get("space"))
+            run_id = int(body.get("run_id"))
+            cluster_id = int(body.get("cluster_id"))
+            person_id = int(body.get("person_id"))
+            if min(run_id, cluster_id, person_id) < 1:
+                raise ValueError("run_id, cluster_id and person_id must be positive integers")
+            return resolved, run_id, cluster_id, person_id
+        except (TypeError, ValueError) as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+
+    @app.post("/api/cluster-assign/preview")
+    async def api_cluster_assign_preview(request: Request):
+        args = await read_request(request)
+        if isinstance(args, JSONResponse):
+            return args
+        resolved, run_id, cluster_id, person_id = args
+
+        def work():
+            c = conn_factory()
+            try:
+                return preview_cluster_assignment(c, resolved, run_id, cluster_id, person_id)
+            finally:
+                c.close()
+        try:
+            return await run_in_threadpool(work)
+        except LookupError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=404)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+
+    @app.post("/api/cluster-assign/queue")
+    async def api_cluster_assign_queue(request: Request):
+        body = await request.json()
+        if body.get("confirm") is not True:
+            return JSONResponse(
+                {"error": "Explicit confirm=true is required to queue this cluster."},
+                status_code=428,
+            )
+        args = await read_request(request)
+        if isinstance(args, JSONResponse):
+            return args
+        resolved, run_id, cluster_id, person_id = args
+
+        def work():
+            c = conn_factory()
+            try:
+                return queue_cluster_assignment(c, resolved, run_id, cluster_id, person_id)
+            finally:
+                c.close()
+        try:
+            return await run_in_threadpool(work)
+        except LookupError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=404)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
