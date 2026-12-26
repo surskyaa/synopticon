@@ -79,7 +79,7 @@ async function queueCluster(): Promise<void> {
   if (!preview.value) return
   const p = preview.value
   const c = p.counts
-  if (c.blocked || c.queued_conflict) {
+  if (c.blocked || c.queued_conflict || c.duplicate_target_on_photo) {
     toast('Есть заблокированные лица или конфликтующие решения. Сначала разберите их.', 'error')
     return
   }
@@ -144,7 +144,7 @@ onMounted(loadOptions)
       <button class="btn" type="button" :disabled="!canPreview || busy || loading" @click="makePreview">
         {{ busy ? 'Проверка…' : 'Предварительная проверка' }}
       </button>
-      <button class="btn btn-primary" type="button" :disabled="!preview || busy || preview.counts.blocked > 0 || preview.counts.queued_conflict > 0 || !(preview.counts.assign + preview.counts.reassign)" @click="queueCluster">
+      <button class="btn btn-primary" type="button" :disabled="!preview || busy || preview.counts.blocked > 0 || preview.counts.queued_conflict > 0 || preview.counts.duplicate_target_on_photo > 0 || !(preview.counts.assign + preview.counts.reassign)" @click="queueCluster">
         Добавить в очередь
       </button>
     </div>
@@ -158,7 +158,7 @@ onMounted(loadOptions)
         <span>Переназначить: <b>{{ preview.counts.reassign }}</b></span>
         <span>Уже у этого человека: <b>{{ preview.counts.already_target }}</b></span>
         <span>Уже в очереди: <b>{{ preview.counts.already_queued }}</b></span>
-        <span v-if="preview.counts.queued_conflict">Конфликт очереди: <b>{{ preview.counts.queued_conflict }}</b></span>
+        <span v-if="preview.counts.queued_conflict">Конфликт очереди: <b>{{ preview.counts.queued_conflict }}</b></span>\n        <span v-if="preview.counts.duplicate_target_on_photo">Дубликат человека на фото: <b>{{ preview.counts.duplicate_target_on_photo }}</b></span>
         <span v-if="preview.counts.blocked">Нет размеров фото: <b>{{ preview.counts.blocked }}</b></span>
       </div>
       <p class="muted">Ниже первые {{ preview.items.length }} лиц из кластера. Полная операция учитывает все {{ preview.total_live_faces }}.</p>
