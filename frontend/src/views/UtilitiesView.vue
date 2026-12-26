@@ -162,6 +162,12 @@ async function dedupeApply(): Promise<void> {
     <JobPanel ref="panel" />
 
     <QuickMerger />
+
+    <section class="card util-card">
+      <h3>Назначение кластера человеку</h3>
+      <p class="muted">Перенести целую группу лиц к существующему человеку, предварительно проверив добавления и переназначения.</p>
+      <RouterLink class="btn" to="/cluster-assign">Открыть назначение кластера</RouterLink>
+    </section>
     <UnhidePerson />
 
     <section class="card util-card">
